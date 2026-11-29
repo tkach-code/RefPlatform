@@ -116,12 +116,12 @@ resource "kubernetes_ingress_v1" "public" {
   # groups, and the finalizer before Terraform deletes the object.
   # cmd treats "/" in a command name as a switch ("'modules' is not recognized"),
   # so Windows runs cleanup.cmd by name after cd. exit /b keeps a Windows
-  # failure from also taking the sh path. sh does not search the current
-  # directory, so it falls through to ./cleanup.cmd (python3).
+  # failure from also taking the sh path. On POSIX, invoke the polyglot helper
+  # through sh so it does not depend on the executable bit.
   provisioner "local-exec" {
     when    = destroy
     command = <<-EOT
-      cd modules/ingress && (cleanup.cmd ${self.metadata[0].namespace} ${self.metadata[0].name} ${self.metadata[0].annotations["alb.ingress.kubernetes.io/group.name"]} & exit /b) || ./cleanup.cmd ${self.metadata[0].namespace} ${self.metadata[0].name} ${self.metadata[0].annotations["alb.ingress.kubernetes.io/group.name"]}
+      cd modules/ingress && (cleanup.cmd ${self.metadata[0].namespace} ${self.metadata[0].name} ${self.metadata[0].annotations["alb.ingress.kubernetes.io/group.name"]} & exit /b) || sh ./cleanup.cmd ${self.metadata[0].namespace} ${self.metadata[0].name} ${self.metadata[0].annotations["alb.ingress.kubernetes.io/group.name"]}
     EOT
   }
 

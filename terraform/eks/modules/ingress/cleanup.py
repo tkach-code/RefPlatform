@@ -42,8 +42,7 @@ def region():
     for key in ("AWS_REGION", "AWS_DEFAULT_REGION"):
         if os.environ.get(key):
             return os.environ[key]
-    configured = run(["aws", "configure", "get", "region"], check=False).stdout.strip()
-    return configured or "eu-central-1"
+    return "eu-central-1"
 
 
 def load_balancers(reg, group):

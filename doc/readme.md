@@ -97,29 +97,52 @@ Order: **apps → eks → s3-state**. The state lives in the bucket, so the buck
 1. Disable the workflows (GitHub → Actions → each `app-*` and `infra-eks` → Disable), or a push will recreate things.
 2. Every app:
    ```bash
-   for app in simple-cms index-app empty-login; do
+   for app in simple-cms index-app empty-login hello-app; do
      (cd terraform/apps/$app && terraform init -backend-config="bucket=refplatform-tfstate-<acct>" && terraform destroy -auto-approve -var image=unused)
    done
    kubectl get ns; kubectl get pv                # no app namespaces or volumes left
    ```
    An app that was never deployed has empty state, so its destroy is a no-op.
+   In Fish, use this equivalent from the repository root:
+   ```fish
+   set acct (aws sts get-caller-identity --query Account --output text)
+   for app in simple-cms index-app empty-login hello-app
+     if pushd terraform/apps/$app
+          terraform init -backend-config="bucket=refplatform-tfstate-$acct"
+       and terraform destroy -auto-approve -var image=unused
+       popd
+     end
+   end
+   kubectl get ns; kubectl get pv
+   ```
 3. Platform (~15 min; ECR repositories are force-deleted with their images):
-   ```bash
+   ```fish
    cd terraform/eks
+   set acct (aws sts get-caller-identity --query Account --output text)
+   set -gx AWS_REGION eu-central-1
+   terraform init -backend-config="bucket=refplatform-tfstate-$acct"
    terraform destroy -auto-approve               # needs python3 for the Ingress cleanup; rerun if "Ingress still exists"
-   kubectl config delete-context arn:aws:eks:eu-central-1:<acct>:cluster/refplatform-eks
-   kubectl config delete-cluster arn:aws:eks:eu-central-1:<acct>:cluster/refplatform-eks
+   kubectl config delete-context arn:aws:eks:eu-central-1:$acct:cluster/refplatform-eks
+   kubectl config delete-cluster arn:aws:eks:eu-central-1:$acct:cluster/refplatform-eks
    ```
 4. Bootstrap. Move its state out of the bucket, then empty the versioned bucket:
-   ```bash
+   ```fish
+   set -gx AWS_REGION eu-central-1
    cd terraform/s3-state
    mv backend.tf backend.tf.off
    terraform init -migrate-state                 # state S3 -> ./terraform.tfstate, answer "yes"
    cd ../..
-   BUCKET=refplatform-tfstate-<acct>
-   aws s3api delete-objects --bucket "$BUCKET" --delete "$(aws s3api list-object-versions --bucket "$BUCKET" --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json)"
-   aws s3api delete-objects --bucket "$BUCKET" --delete "$(aws s3api list-object-versions --bucket "$BUCKET" --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json)"   # fails if none: fine
-   cd terraform/s3-state && terraform destroy -auto-approve
+   set acct (aws sts get-caller-identity --query Account --output text)
+   set BUCKET refplatform-tfstate-$acct
+   set versions (aws s3api list-object-versions --bucket "$BUCKET" --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json | string collect)
+   aws s3api delete-objects --bucket "$BUCKET" --delete "$versions"
+   set marker_count (aws s3api list-object-versions --bucket "$BUCKET" --query 'length(DeleteMarkers || `[]`)' --output text)
+   if test "$marker_count" -gt 0
+     set markers (aws s3api list-object-versions --bucket "$BUCKET" --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json | string collect)
+     aws s3api delete-objects --bucket "$BUCKET" --delete "$markers"
+   end
+   cd terraform/s3-state
+   terraform destroy -auto-approve
    ```
 5. Verify (all empty):
    ```bash
