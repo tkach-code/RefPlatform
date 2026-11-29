@@ -264,7 +264,7 @@ Do the apps in this order: `empty-login` (simplest, proves the whole chain), the
 ### 4.1 Log Docker in to ECR (once per terminal; the token lasts 12 h)
 
 ```bash
-cd <repo root>
+cd "$(git rev-parse --show-toplevel)"
 REG=$ACCT.dkr.ecr.eu-central-1.amazonaws.com
 aws ecr get-login-password | docker login --username AWS --password-stdin $REG
 TAG=sha-$(git rev-parse --short=12 HEAD)          # same tag format CI uses
@@ -273,10 +273,11 @@ echo $TAG
 
 Fish equivalent for setting the variables (the Docker and AWS commands below work unchanged):
 ```fish
-cd <repo root>
+cd (git rev-parse --show-toplevel)
 set REG "$ACCT.dkr.ecr.eu-central-1.amazonaws.com"
 aws ecr get-login-password | docker login --username AWS --password-stdin "$REG"
-set TAG "sha-(git rev-parse --short=12 HEAD)"
+set COMMIT (git rev-parse --short=12 HEAD)
+set TAG "sha-$COMMIT"
 echo $TAG
 ```
 
@@ -286,15 +287,30 @@ If you rebuild without a new commit, the tag already exists and the push fails. 
 
 ```bash
 docker build -t $REG/refplatform/empty-login:$TAG apps/empty-login
-docker run --rm -d -p 3000:3000 --name t1 $REG/refplatform/empty-login:$TAG   # optional local smoke test
-curl -s localhost:3000/empty-login/api/health; docker stop t1
+docker run --rm -d -p 127.0.0.1:3000:3000 --name empty-login-smoke $REG/refplatform/empty-login:$TAG   # optional local smoke test
+curl -fsS http://127.0.0.1:3000/empty-login/api/health; docker stop empty-login-smoke
 docker push $REG/refplatform/empty-login:$TAG
 
 cd terraform/apps/empty-login
 terraform init -backend-config="bucket=refplatform-tfstate-$ACCT"
 terraform apply -var="image=$REG/refplatform/empty-login:$TAG"
 terraform output url
-cd ../../..
+cd "$(git rev-parse --show-toplevel)"
+```
+
+Fish equivalent (run from anywhere inside the repository):
+```fish
+cd (git rev-parse --show-toplevel)
+docker build -t "$REG/refplatform/empty-login:$TAG" apps/empty-login
+docker run --rm -d -p 127.0.0.1:3000:3000 --name empty-login-smoke "$REG/refplatform/empty-login:$TAG"
+curl -fsS http://127.0.0.1:3000/empty-login/api/health; docker stop empty-login-smoke
+docker push "$REG/refplatform/empty-login:$TAG"
+
+cd terraform/apps/empty-login
+terraform init -backend-config="bucket=refplatform-tfstate-$ACCT"
+terraform apply -var="image=$REG/refplatform/empty-login:$TAG"
+terraform output url
+cd (git rev-parse --show-toplevel)
 ```
 
 **Verify:**
@@ -310,12 +326,24 @@ The new path appears on the ALB within ~1 minute. If you get **502/503** at firs
 Same commands, with `index-app`:
 
 ```bash
-docker build -t $REG/refplatform/index-app:$TAG apps/index-app
-docker push $REG/refplatform/index-app:$TAG
+cd "$(git rev-parse --show-toplevel)"
+docker build -t "$REG/refplatform/index-app:$TAG" apps/index-app
+docker push "$REG/refplatform/index-app:$TAG"
 cd terraform/apps/index-app
 terraform init -backend-config="bucket=refplatform-tfstate-$ACCT"
 terraform apply -var="image=$REG/refplatform/index-app:$TAG"
-cd ../../..
+cd "$(git rev-parse --show-toplevel)"
+```
+
+Fish equivalent (uses the same `$REG`, `$TAG`, and `$ACCT` set in 4.1):
+```fish
+cd (git rev-parse --show-toplevel)
+docker build -t "$REG/refplatform/index-app:$TAG" apps/index-app
+docker push "$REG/refplatform/index-app:$TAG"
+cd terraform/apps/index-app
+terraform init -backend-config="bucket=refplatform-tfstate-$ACCT"
+terraform apply -var="image=$REG/refplatform/index-app:$TAG"
+cd (git rev-parse --show-toplevel)
 ```
 
 Now `https://<cf-domain>/` shows the landing page instead of the 404. It works because `index-app`'s rule `/*` has the **highest** app order (900): the ALB checks `/simple-cms*` and `/empty-login*` first and only falls through to `/` when they don't match.
