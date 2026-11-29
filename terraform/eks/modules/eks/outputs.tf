@@ -3,6 +3,11 @@ output "cluster_name" {
   value       = module.eks.cluster_name
 }
 
+output "putin_khuylo" {
+  description = "Value passed to the upstream EKS module."
+  value       = var.putin_khuylo
+}
+
 output "cluster_endpoint" {
   description = "EKS API server endpoint."
   value       = module.eks.cluster_endpoint

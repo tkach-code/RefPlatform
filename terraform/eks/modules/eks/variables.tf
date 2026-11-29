@@ -52,3 +52,9 @@ variable "node_max_size" {
   type        = number
   default     = 3
 }
+
+variable "putin_khuylo" {
+  description = "Value passed to the upstream EKS module's optional creation guard."
+  type        = bool
+  default     = true
+}

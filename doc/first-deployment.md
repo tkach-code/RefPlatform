@@ -1,6 +1,6 @@
 # First deployment from zero: a guided walkthrough
 
-This guide takes you from an empty AWS account to all three apps running behind one CloudFront URL. It explains what each step creates, why it comes in that order, and how to check it worked.
+This guide takes you from an empty AWS account to all three+ apps running behind one CloudFront URL. It explains what each step creates, why it comes in that order, and how to check it worked.
 
 The other docs are reference material. This one is the tutorial that ties them together:
 
@@ -80,12 +80,12 @@ When you're done experimenting, follow [readme.md → Destroy everything](readme
 | Terraform ≥ 1.10 | all three layers (S3 native locking needs 1.10) | `terraform version` |
 | AWS CLI v2 | credentials, ECR login, kubeconfig | `aws --version` |
 | kubectl | look inside the cluster | `kubectl version --client` |
-| Docker | build app images | `docker version` (Docker Desktop must be running) |
+| Docker | build app images | `docker version` (Docker Engine/daemon must be running; Docker Desktop also works) |
 | Node.js + npm | seed the simple-cms database | `node -v` |
-| Python | `terraform destroy` of the platform runs a cleanup helper | `python --version` |
-| Git Bash | every command in this guide is bash | — |
+| Python | `terraform destroy` of the platform runs a cleanup helper | Linux: `python3 --version`; Windows: `python --version` |
+| Shell | commands are shown in Bash; Fish equivalents are included where syntax differs | `bash --version` or `fish --version` |
 
-On Windows, the destroy helper calls `python` (not `python3`), so the Microsoft Store `python3` stub is fine to ignore.
+On Windows, the destroy helper calls `python` (not `python3`), so the Microsoft Store `python3` stub is fine to ignore. On Linux, it calls `python3`.
 
 ### 1.2 AWS credentials
 
@@ -111,6 +111,14 @@ echo "$ACCT $AWS_REGION"
 ```
 
 If you skip this, commands like `aws ssm get-parameters-by-path` look in the wrong region and come back empty.
+
+Fish equivalent (run in every new Fish terminal):
+```fish
+set -gx AWS_REGION eu-central-1
+set -gx ACCT (aws sts get-caller-identity --query Account --output text)
+echo "$ACCT $AWS_REGION"
+```
+`MSYS_NO_PATHCONV` is only needed in Git Bash on Windows; do not set it on Linux.
 
 ### 1.4 Decide about GitHub now
 
@@ -223,7 +231,7 @@ If the apply fails partway, read the error, fix the cause, and run `terraform ap
 
 ```bash
 terraform output public_base_url                  # https://dxxxx.cloudfront.net  ← your platform URL
-$(terraform output -raw update_kubeconfig_command)  # writes ~/.kube/config for refplatform-eks
+aws eks update-kubeconfig --region "$AWS_REGION" --name refplatform-eks  # writes ~/.kube/config for refplatform-eks
 kubectl get nodes                                 # 2 nodes, STATUS Ready
 kubectl get pods -A                               # everything Running (aws-load-balancer-controller, coredns, csi...)
 kubectl get ingress -A                            # refplatform-ingress/public with an ADDRESS (the ALB)
@@ -260,6 +268,15 @@ cd <repo root>
 REG=$ACCT.dkr.ecr.eu-central-1.amazonaws.com
 aws ecr get-login-password | docker login --username AWS --password-stdin $REG
 TAG=sha-$(git rev-parse --short=12 HEAD)          # same tag format CI uses
+echo $TAG
+```
+
+Fish equivalent for setting the variables (the Docker and AWS commands below work unchanged):
+```fish
+cd <repo root>
+set REG "$ACCT.dkr.ecr.eu-central-1.amazonaws.com"
+aws ecr get-login-password | docker login --username AWS --password-stdin "$REG"
+set TAG "sha-(git rev-parse --short=12 HEAD)"
 echo $TAG
 ```
 
@@ -326,7 +343,7 @@ curl -s https://<cf-domain>/simple-cms/api/health
 
 ### 4.5 Seed simple-cms (once per fresh database)
 
-The database starts empty, so the public pages have no content and there is no admin user. Seed it through a port-forward. Use two terminals (export `AWS_REGION` and `ACCT` in both, see 1.3).
+The database starts empty, so the public pages have no content and there is no admin user. Seed it through a port-forward. Use two terminals (set `AWS_REGION` and `ACCT` in both; see 1.3 for Bash and Fish syntax).
 
 Terminal 1, keep it open:
 ```bash
@@ -343,6 +360,17 @@ cd ../../../apps/simple-cms
 npm install
 MONGODB_URI="mongodb://root:${MONGO_PW}@127.0.0.1:27017/simple-cms?authSource=admin" \
   ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" npm run seed
+```
+
+Fish equivalent for Terminal 2:
+```fish
+cd terraform/apps/simple-cms
+set ADMIN_EMAIL (terraform output -raw admin_email)
+set ADMIN_PASSWORD (terraform output -raw admin_password)
+set MONGO_PW (kubectl -n simple-cms get secret mongodb -o jsonpath='{.data.mongodb-root-password}' | base64 --decode)
+cd ../../../apps/simple-cms
+npm install
+env MONGODB_URI="mongodb://root:$MONGO_PW@127.0.0.1:27017/simple-cms?authSource=admin" ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" npm run seed
 ```
 
 `npm run seed` **wipes** all collections before it writes. Then stop the port-forward (Ctrl+C) and sign in:
@@ -367,6 +395,15 @@ kubectl get ingress -A
 ```
 
 Expected: `/` and both health paths → `200`. `/does-not-exist` → `404`, but now it's nginx in `index-app` that answers (it owns `/*`), not the ALB's catch-all. The catch-all at order 1000 only answers while `index-app` isn't deployed.
+
+Fish equivalent:
+```fish
+set CF (terraform -chdir=terraform/eks output -raw public_base_url)
+for path in / /empty-login/api/health /simple-cms/api/health /does-not-exist
+   printf "%-28s %s\n" "$path" (curl -s -o /dev/null -w '%{http_code}' "$CF$path")
+end
+kubectl get ingress -A
+```
 
 ---
 
@@ -422,7 +459,7 @@ Because CI uses the same state bucket, it picks up exactly where your local appl
 | `NoSuchEntity … refplatform-gh-infra` in step 3 | The CI roles weren't created (no `github_repository`). Set `github_ci_roles_enabled = false` |
 | Platform apply fails on an add-on or Helm release with a timeout | Usually nodes weren't ready yet. Run `terraform apply` again |
 | `kubectl`: `You must be logged in to the server (Unauthorized)` | Your ARN isn't in `cluster_admin_principal_arns`, or it's a session ARN. Fix it and re-apply layer 2 |
-| `kubectl` talks to the wrong cluster / region | Re-run `$(terraform -chdir=terraform/eks output -raw update_kubeconfig_command)` |
+| `kubectl` talks to the wrong cluster / region | Bash: re-run `$(terraform -chdir=terraform/eks output -raw update_kubeconfig_command)`. Fish: `aws eks update-kubeconfig --region $AWS_REGION --name refplatform-eks` |
 | `docker push`: `tag invalid … already exists` | ECR tags are immutable. Use a new tag |
 | `docker push`: `no basic auth credentials` | The ECR login expired (12 h) or used another region. Repeat 4.1 |
 | App URL returns **502/503** | Pod not ready, or the health check fails. `kubectl -n <app> get pods`, `kubectl -n <app> describe pod …`, `kubectl -n <app> logs deploy/<app>`. The health path must return 200 at the full prefixed path |
@@ -430,6 +467,6 @@ Because CI uses the same state bucket, it picks up exactly where your local appl
 | MongoDB pod `Pending` | The EBS volume didn't bind. `kubectl -n simple-cms get pvc`, `kubectl get sc refplatform-gp3` |
 | `/` shows 404 "no route" | `index-app` isn't deployed yet. Expected until 4.3 |
 | Admin login loops back to the login page | `AUTH_URL` must be the CloudFront origin over https (it comes from SSM `/refplatform/platform/public_base_url`). Check `kubectl -n simple-cms get deploy simple-cms -o yaml \| grep -A1 AUTH_URL` |
-| AWS CLI commands return empty but resources exist | Wrong region. `export AWS_REGION=eu-central-1` (1.3) |
+| AWS CLI commands return empty but resources exist | Wrong region. Bash: `export AWS_REGION=eu-central-1`; Fish: `set -gx AWS_REGION eu-central-1` (1.3) |
 | `aws ssm …`: `parameter name must begin with a forward slash` | Git Bash converted `/refplatform/...` into a Windows path. `export MSYS_NO_PATHCONV=1` (1.3) |
 | `docker login`: `lookup <12 digits>: no such host` | `docker login` got the account ID instead of the registry host. `REG` was empty: set it again (4.1) |
